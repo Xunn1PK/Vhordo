@@ -67,6 +67,7 @@
         <div class="about-author">
             <span class="material-symbols-outlined author-icon">favorite</span>
             Made in Norway by Kristoffer Vassbø for ChurchApps
+            Forked in Russia by Xunn1PK for Церковь "Преображение"
         </div>
     </div>
 

@@ -1,6 +1,6 @@
 {
-    "name": "chordo",
-    "version": "0.3.0",
+    "name": "vhordo",
+    "version": "0.3.0-v6.2",
     "type": "module",
     "scripts": {
         "dev": "vite --config config/vite.config.ts",
