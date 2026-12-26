@@ -20,6 +20,7 @@ export const listEditingState = $state<{
     isEditing: boolean
     selectedIndex?: number
     onDeleteSelected?: () => void
+    onShareSelected?: () => void
     onEditSelected?: () => void
     onDuplicateSelected?: () => void
     editActionType?: "rename" | "edit"
@@ -82,11 +83,15 @@ export function setActivePage(menu: Pages, contentId?: string | null, customTitl
             menuState.previousPages = []
             if (isBrowser) history.replaceState({ type: "page", activePage: "home", contentId: null, customPageTitle: null }, "", window.location.href)
         } else if (currentState.activePage === "share_preview") {
+            if (menuState.previousPages[menuState.previousPages.length - 1]?.activePage === "all_songs" && menuState.previousPages[menuState.previousPages.length - 1]?.contentId) {
+                menuState.previousPages.pop()
+            }
             if (menuState.previousPages.length === 0) {
                 menuState.previousPages = [{ activePage: "home", contentId: null, customPageTitle: null }]
             }
             if (isBrowser) {
-                history.replaceState({ type: "page", activePage: "home", contentId: null, customPageTitle: null }, "", "/")
+                const prev = menuState.previousPages[menuState.previousPages.length - 1]
+                history.replaceState({ type: "page", activePage: prev.activePage, contentId: prev.contentId, customPageTitle: prev.customPageTitle }, "", "/")
                 history.pushState({ type: "page", activePage: menu, contentId: menuState.contentId, customPageTitle: menuState.customPageTitle }, "", "/")
             }
         } else if (action !== "replace" && addToHistory) {
@@ -106,7 +111,7 @@ export function setActivePage(menu: Pages, contentId?: string | null, customTitl
     }
 
     if (isBrowser && (document as any).startViewTransition && !isFullscreenPage(menu) && !isFullscreenPage(currentState.activePage)) {
-        document.documentElement.dataset.vtDirection = "forward"
+        document.documentElement.dataset.vtDirection = action === "replace" ? "enter_fullscreen" : "forward"
         ;(document as any).startViewTransition(doSet)
     } else {
         doSet()
@@ -191,10 +196,10 @@ export function goBack(forcePage = false): void {
 /// POPUPS ///
 
 type Popups = keyof typeof popups
-export const popupState = $state<{ popupId: Popups | null; targetId?: string | null }>({ popupId: null, targetId: null })
-export function setActivePopup(popup: Popups | null, targetId?: string | null): void {
+export const popupState = $state<{ popupId: Popups | null; targetIds: string[] }>({ popupId: null, targetIds: [] })
+export function setActivePopup(popup: Popups | null, targetIds?: string | string[] | null): void {
     popupState.popupId = popup
-    popupState.targetId = targetId ?? null
+    popupState.targetIds = Array.isArray(targetIds) ? targetIds : targetIds ? [targetIds] : []
 }
 
 // restore page position when returning from draw

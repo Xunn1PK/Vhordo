@@ -3,7 +3,9 @@ import { sortSongs, type SongSortOption } from "../state/songSort.svelte"
 import { FileSystem } from "../storage/FileSystem"
 import storage from "../storage/StorageManager.svelte"
 import { getId, type NonFunctionProperties } from "../utils/common"
+import { hasSongDrawings, normalizeDrawings, updateSinglePageDrawings, type SongDrawing, type SongDrawings } from "../utils/drawings"
 import { cleanPlaybackUrl } from "../utils/playback"
+export { hasSongDrawings, normalizeDrawings, type SongDrawing, type SongDrawings }
 export type { SongMetadata, SongSortOption }
 
 export class Songs {
@@ -38,7 +40,7 @@ export class Song {
     spotify?: string
     createdAt: number
     lastTransposed?: string
-    drawings: string[]
+    drawings: SongDrawings
     images: string[]
     accessDays?: number
     expiresAt?: number
@@ -49,12 +51,11 @@ export class Song {
         this.name = data.name ?? "Untitled"
         this.content = data.content ?? ""
         this.url = data.url ?? ""
-        const rawPlayback = data.playbackUrl ?? data.spotify ?? data.metadata?.playback ?? data.metadata?.spotify ?? ""
+        const rawPlayback = data.playbackUrl ?? ""
         this.playbackUrl = cleanPlaybackUrl(rawPlayback)
-        this.spotify = this.playbackUrl
         this.createdAt = data.createdAt ?? Date.now()
         this.lastTransposed = data.lastTransposed
-        this.drawings = data.drawings ?? []
+        this.drawings = normalizeDrawings(data.drawings)
         this.images = data.images ?? []
         this.accessDays = data.accessDays ?? 0
         this.expiresAt = data.expiresAt
@@ -68,8 +69,6 @@ export class Song {
     getMetadata(): SongMetadata
     getMetadata(key: string): string
     getMetadata(key?: string): string | SongMetadata {
-        if (key === "playback" || key === "playbackUrl") return this.playbackUrl || this.metadata.playback || this.metadata.playbackUrl || this.spotify || ""
-        if (key === "spotify") return this.playbackUrl || this.spotify || this.metadata.spotify || ""
         if (key) return this.metadata[key] || ""
         return this.metadata
     }
@@ -78,9 +77,9 @@ export class Song {
         if (key === "playback" || key === "playbackUrl" || key === "spotify" || key === "youtube") {
             const cleaned = cleanPlaybackUrl(value)
             this.playbackUrl = cleaned
-            this.spotify = cleaned
-            this.metadata[key] = cleaned
-            this.metadata.playback = cleaned
+            if (this.spotify) delete this.spotify
+            if (this.metadata.playback !== undefined) delete this.metadata.playback
+            if (this.metadata.spotify !== undefined) delete this.metadata.spotify
             return
         }
         this.metadata[key] = value
@@ -134,20 +133,17 @@ export class Song {
         const [movedImage] = this.images.splice(fromIndex, 1)
         this.images.splice(toIndex, 0, movedImage)
 
-        if (this.drawings && this.drawings.length > 0) {
-            const [movedDrawing] = this.drawings.splice(fromIndex, 1)
-            this.drawings.splice(toIndex, 0, movedDrawing)
-        }
+        updateSinglePageDrawings(this.drawings, this.images.length, (pages) => {
+            const [moved] = pages.splice(fromIndex, 1)
+            pages.splice(toIndex, 0, moved)
+        })
     }
 
     async removeImage(index: number): Promise<void> {
         if (!this.images || index < 0 || index >= this.images.length) return
+        const prevCount = this.images.length
         const [filename] = this.images.splice(index, 1)
-        if (filename) {
-            await FileSystem.deleteMedia(filename)
-        }
-        if (this.drawings && this.drawings.length > index) {
-            this.drawings.splice(index, 1)
-        }
+        if (filename) await FileSystem.deleteMedia(filename)
+        updateSinglePageDrawings(this.drawings, prevCount, (pages) => pages.splice(index, 1))
     }
 }

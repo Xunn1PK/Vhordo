@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { importChordoFile, parseChordoJson } from "$lib/export/exportHelper"
+    import { importChordoFile, importChordoFiles, parseChordoJson } from "$lib/export/exportHelper"
     import { extractSharePayloadFromUrl, resolveSharePayload } from "$lib/share/share"
     import { setSharePayload } from "$lib/share/share.svelte"
     import { t } from "$lib/state/i18n.svelte"
@@ -60,12 +60,16 @@
 
     async function handleFileSelected(e: Event) {
         const input = e.target as HTMLInputElement
-        const file = input.files?.[0]
-        if (!file) return
+        const files = Array.from(input.files || [])
+        if (!files.length) return
 
-        const success = await importChordoFile(file)
-        if (success) {
-            closeDialog()
+        if (files.length === 1) {
+            const success = await importChordoFile(files[0])
+            if (success) closeDialog()
+        } else {
+            const targetListId = menuState.activePage === "list" ? menuState.contentId : null
+            const count = await importChordoFiles(files, targetListId)
+            if (count > 0) closeDialog()
         }
         input.value = ""
     }
@@ -107,6 +111,19 @@
                     shareInput = text.trim()
                     handleShareSubmit()
                     return
+                }
+            } catch {
+                // Ignore clipboard read error, user can paste into input manually
+            }
+        }
+    }
+
+    async function handlePasteUrlClipboard() {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+            try {
+                const text = await navigator.clipboard.readText()
+                if (text && text.trim()) {
+                    urlInput = text.trim()
                 }
             } catch {
                 // Ignore clipboard read error, user can paste into input manually
@@ -168,7 +185,8 @@
             showToast(`${importedCount} ${importedCount === 1 ? t("pages", "song") || "song" : t("search", "category_songs") || "songs"} ${t("common", "import").toLowerCase()}`, "success")
             closeDialog()
             if (importedCount === 1 && lastCreatedSongId) {
-                setActivePage("song", lastCreatedSongId, lastCreatedSongName)
+                const isAddToSetlist = menuState.activePage === "all_songs" && Boolean(menuState.contentId)
+                setActivePage("song", lastCreatedSongId, lastCreatedSongName, isAddToSetlist ? "replace" : "add")
             }
         } else {
             showToast(t("settings", "import_invalid"), "error")
@@ -250,7 +268,7 @@
     }
 </script>
 
-<input bind:this={jsonFileInput} type="file" accept=".json,application/json" style="display: none;" onchange={handleFileSelected} />
+<input bind:this={jsonFileInput} type="file" accept=".json,application/json" multiple={isSong} style="display: none;" onchange={handleFileSelected} />
 
 {#if isSong}
     <input bind:this={txtFileInput} type="file" accept="text/plain,.chordpro,.chpro,.cho,.crd,.pro" multiple style="display: none;" onchange={handleTxtFilesSelected} />
@@ -385,6 +403,11 @@
                 >
                     <div class="text-input-wrap">
                         <input bind:this={urlInputEl} type="text" class="custom-text-input" placeholder="example.com/setlist.json" bind:value={urlInput} disabled={isFetchingUrl} />
+                        {#if !urlInput}
+                            <button type="button" class="inline-paste-btn" title="Paste" onclick={handlePasteUrlClipboard}>
+                                <span class="material-symbols-outlined" style="font-size: 18px;">content_paste</span>
+                            </button>
+                        {/if}
                     </div>
 
                     <button type="submit" class="action-submit-btn" disabled={isFetchingUrl || !urlInput.trim()}>
@@ -443,7 +466,9 @@
         display: flex;
         flex-direction: column;
         gap: 12px;
-        min-width: 280px;
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
         max-width: 480px;
         color: var(--md-sys-color-on-surface, #1d1b20);
     }

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { extractBaseKey, getNotePitchIndex, getScaleForOriginalKey, transposeNote } from "$lib/chords/transpose"
+    import { extractBaseKey, getNotePitchIndex, getScaleForOriginalKey, isNashvilleContent, transposeNote } from "$lib/chords/transpose"
     import { t } from "$lib/state/i18n.svelte"
     import { getCurrentSong, setActivePopup } from "$lib/state/menu.svelte"
     import storage from "$lib/storage/StorageManager.svelte"
@@ -20,7 +20,9 @@
     let currentSongIndex = $derived(activeSongContext?.currentSongIndex ?? 0)
 
     // Base original key of the song
-    let originalKey = $derived(customOriginalKey || extractBaseKey(song?.content, song?.getMetadata("key")) || "C")
+    let originalKey = $derived(
+        customOriginalKey || extractBaseKey(song?.content, song?.getMetadata("key")) || (isNashvilleContent(song?.content) ? "NNS" : "C")
+    )
 
     // Determine whether sharp or flat scale should be displayed based on original key
     let displayedScale = $derived(getScaleForOriginalKey(originalKey))
@@ -36,7 +38,7 @@
 
     // Display formatted selected key based on original scale preference
     let displayedSelectedKey = $derived.by(() => {
-        if (isNashville) return "1 2 3"
+        if (isNashville) return "NNS"
         if (selectedPitchIndex !== -1 && displayedScale[selectedPitchIndex]) {
             return displayedScale[selectedPitchIndex]
         }
@@ -149,15 +151,22 @@
         flex-direction: column;
         gap: 20px;
         padding-top: 10px;
-        min-width: 280px;
+        width: 100%;
+        min-width: 0;
         max-width: 380px;
+        box-sizing: border-box;
     }
 
     .stepper-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 8px;
+        width: 100%;
+    }
+
+    .stepper-row md-filled-tonal-button {
+        flex-shrink: 0;
     }
 
     .current-key-display {
@@ -165,7 +174,8 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        min-width: 90px;
+        flex: 1;
+        min-width: 0;
     }
 
     .key-label {

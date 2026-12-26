@@ -54,7 +54,7 @@
         })
     )
 
-    let parsed = $derived(parseChordPro(chordProContent, keyInfo.effectiveSemitones))
+    let parsed = $derived(parseChordPro(chordProContent, keyInfo.effectiveSemitones, targetKey || song?.lastTransposed))
     let imageWebUrls = $state<string[]>([])
 
     $effect(() => {
@@ -72,6 +72,7 @@
     let metaTempo = $derived(parsed?.metadata.tempo || (typeof song?.getMetadata === "function" ? song.getMetadata("tempo") : song?.metadata?.tempo))
     let metaTimeSig = $derived(parsed?.metadata.timeSignature || (typeof song?.getMetadata === "function" ? song.getMetadata("timeSignature") : song?.metadata?.timeSignature))
     let metaCapo = $derived(parsed?.metadata.capo || (typeof song?.getMetadata === "function" ? song.getMetadata("capo") : song?.metadata?.capo))
+    let metaNotes = $derived(parsed?.metadata.notes || (typeof song?.getMetadata === "function" ? song.getMetadata("notes") : song?.metadata?.notes))
     let metaTempoFormatted = $derived(metaTempo ? (metaTimeSig ? `${metaTempo} BPM ${metaTimeSig}` : `${metaTempo} BPM`) : metaTimeSig)
 
     function isMetadataDirective(key: string | undefined) {
@@ -100,7 +101,7 @@
             {#if song?.name}
                 <div class="song-title">{song.name}</div>
             {/if}
-            {#if metaArtist || keyInfo.currentKey || metaKey || metaTempoFormatted || metaCapo}
+            {#if metaArtist || keyInfo.currentKey || metaKey || metaTempoFormatted || metaCapo || metaNotes}
                 <div class="song-meta" class:hide-on-screen={!showMeta}>
                     {#if metaArtist}
                         <div class="row">
@@ -108,23 +109,31 @@
                         </div>
                     {/if}
 
-                    <div class="row">
-                        {#if keyInfo.currentKey || metaKey}
-                            <span class="meta-item">Key: {keyInfo.currentKey || metaKey}</span>
-                        {/if}
-                        {#if keyInfo.isTransposed && keyInfo.originalKey}
-                            <span class="meta-item"> • </span>
-                            <span class="meta-item">Original key: {keyInfo.originalKey}</span>
-                        {/if}
-                        {#if metaTempoFormatted}
-                            {#if keyInfo.currentKey || metaKey}<span class="meta-item"> • </span>{/if}
-                            <span class="meta-item">{metaTempoFormatted}</span>
-                        {/if}
-                        {#if metaCapo}
-                            {#if keyInfo.currentKey || metaKey || metaTempoFormatted}<span class="meta-item"> • </span>{/if}
-                            <span class="meta-item">Capo: {metaCapo}</span>
-                        {/if}
-                    </div>
+                    {#if keyInfo.currentKey || metaKey || metaTempoFormatted || metaCapo}
+                        <div class="row">
+                            {#if keyInfo.currentKey || metaKey}
+                                <span class="meta-item">Key: {keyInfo.currentKey || metaKey}</span>
+                            {/if}
+                            {#if keyInfo.isTransposed && keyInfo.originalKey}
+                                <span class="meta-item"> • </span>
+                                <span class="meta-item">Original key: {keyInfo.originalKey}</span>
+                            {/if}
+                            {#if metaTempoFormatted}
+                                {#if keyInfo.currentKey || metaKey}<span class="meta-item"> • </span>{/if}
+                                <span class="meta-item">{metaTempoFormatted}</span>
+                            {/if}
+                            {#if metaCapo}
+                                {#if keyInfo.currentKey || metaKey || metaTempoFormatted}<span class="meta-item"> • </span>{/if}
+                                <span class="meta-item">Capo: {metaCapo}</span>
+                            {/if}
+                        </div>
+                    {/if}
+
+                    {#if metaNotes}
+                        <div class="row meta-notes">
+                            <span class="meta-item">{metaNotes}</span>
+                        </div>
+                    {/if}
                 </div>
             {/if}
         </div>
@@ -203,6 +212,13 @@
         pointer-events: none;
     }
 
+    @media (max-width: 600px) {
+        .chordpro-container {
+            column-count: 1;
+            -webkit-column-count: 1;
+        }
+    }
+
     .song-header {
         text-align: center;
         margin-bottom: 12px;
@@ -215,6 +231,12 @@
         -webkit-column-break-inside: avoid;
         page-break-inside: avoid;
         margin-bottom: 25px;
+    }
+
+    .chordpro-container:global(.allow-section-break) .chordpro-section {
+        break-inside: auto;
+        -webkit-column-break-inside: auto;
+        page-break-inside: auto;
     }
 
     .chordpro-section:last-child {
@@ -349,6 +371,10 @@
         flex-wrap: wrap;
         justify-content: center;
         align-items: center;
+    }
+    .song-meta .meta-notes {
+        font-style: italic;
+        margin-top: 2px;
     }
 
     @media print {

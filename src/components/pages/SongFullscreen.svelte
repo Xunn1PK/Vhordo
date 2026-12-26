@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { getDrawing, setDrawing as saveDrawingEntry } from "$lib/utils/drawings"
     import { createRafScheduler } from "$lib/utils/common"
     import { getExternalSong, getPlanAsList } from "$lib/integrations/integrationState.svelte"
     import type { ListSongItem } from "$lib/models/List"
@@ -27,6 +28,12 @@
     // --- State & Derived State ---
     const listId = $derived(menuState.previousPages.find((a) => a.activePage === "list")?.contentId)
     const list = $derived(listId ? storage.getListById(listId, storage.lists) || getPlanAsList(listId) : null)
+    const songsById = $derived(new Map(storage.songs.map((s) => [s.id, s])))
+
+    function resolveSong(id: string | null | undefined) {
+        if (!id) return null
+        return songsById.get(id) ?? getExternalSong(id) ?? null
+    }
 
     const slides = $derived.by<FullscreenSlide[]>(() => {
         if (!list) {
@@ -106,10 +113,61 @@
     })
     let totalPages = $state(1)
     let sliderEl = $state<HTMLDivElement | null>(null)
-    let twoPageView = $state(false)
+
+    function computePagesPerView(): number {
+        if (typeof window === "undefined") return 1
+        const marginY = window.innerWidth <= 600 ? 6 : 10
+        const gap = window.innerWidth <= 600 ? 0 : 10
+        const pageWidth = Math.max(1, window.innerHeight - marginY) * (210 / 297)
+        return Math.max(1, Math.floor(window.innerWidth / (pageWidth + gap)))
+    }
+
+    let pagesPerView = $state(computePagesPerView())
+    let effectivePagesPerView = $derived(Math.min(pagesPerView, Math.max(1, totalPages)))
+    let maxPageIndex = $derived(Math.floor(Math.max(0, totalPages - 1) / effectivePagesPerView) * effectivePagesPerView)
+
+    let drawingKey = $derived.by(() => {
+        const activeId = visibleSong?.id ?? null
+        const parts: string[] = []
+        for (let offset = 0; offset < effectivePagesPerView; offset++) {
+            const idx = currentPageIndex + offset
+            if (idx >= totalPages) break
+            const id = pageSongMap[idx]
+            const page = pageIndexMap[idx] ?? 0
+            parts.push(id === activeId ? `${page}` : `${id ?? "s"}:${page}`)
+        }
+        return `${effectivePagesPerView}:${parts.join(",")}`
+    })
+
+    function setDrawing(dataUrl: string) {
+        if (!visibleSong) return
+        if (!visibleSong.drawings) visibleSong.drawings = {}
+        saveDrawingEntry(visibleSong.drawings, drawingKey, dataUrl)
+    }
+
+    function snapToPageGroup(pageIdx: number, perView = effectivePagesPerView): number {
+        const clamped = Math.max(0, Math.min(pageIdx, Math.max(0, totalPages - 1)))
+        return Math.floor(clamped / perView) * perView
+    }
+
+    function isPageActive(pageIdx: number): boolean {
+        return pageIdx >= currentPageIndex && pageIdx < currentPageIndex + effectivePagesPerView
+    }
+
+    function handleResize() {
+        const next = computePagesPerView()
+        if (next !== pagesPerView) {
+            pagesPerView = next
+            const nextEffective = Math.min(next, Math.max(1, totalPages))
+            currentPageIndex = snapToPageGroup(currentPageIndex, nextEffective)
+            updatePageCount()
+        }
+        setPositionByIndex(false)
+    }
 
     function initSlider(node: HTMLElement) {
-        node.style.transform = `translate3d(-${initialSlideIndex * 100}vw, 0, 0)`
+        const slotVw = 100 / effectivePagesPerView
+        node.style.transform = `translate3d(-${snapToPageGroup(initialSlideIndex) * slotVw}vw, 0, 0)`
     }
 
     // Gesture tracking state
@@ -126,6 +184,8 @@
     let pageSongMap = $state<Array<string | null>>([])
     let pageIndexMap = $state<number[]>([])
     let pageSongIndexMap = $state<number[]>([])
+    let pageIsBlankMap = $state<boolean[]>([])
+    let slidePaddingCounts = $state<number[]>([])
 
     let lastActiveOriginalIndex: number | null = null
     let lastActivePageInSong = 0
@@ -162,7 +222,7 @@
 
     function goToPrevPage() {
         if (currentPageIndex > 0) {
-            currentPageIndex--
+            currentPageIndex = Math.max(0, currentPageIndex - effectivePagesPerView)
             setPositionByIndex(true)
         } else {
             toggleActions()
@@ -170,8 +230,8 @@
     }
 
     function goToNextPage() {
-        if (currentPageIndex < totalPages - 1) {
-            currentPageIndex++
+        if (currentPageIndex < maxPageIndex) {
+            currentPageIndex = Math.min(maxPageIndex, currentPageIndex + effectivePagesPerView)
             setPositionByIndex(true)
         } else {
             toggleActions()
@@ -209,9 +269,12 @@
             }
         }
 
-        if (targetPage !== -1 && targetPage !== currentPageIndex) {
-            currentPageIndex = targetPage
-            setPositionByIndex(true)
+        if (targetPage !== -1) {
+            const snapped = snapToPageGroup(targetPage)
+            if (snapped !== currentPageIndex) {
+                currentPageIndex = snapped
+                setPositionByIndex(true)
+            }
         }
     }
 
@@ -293,39 +356,33 @@
         const newPageSongMap: Array<string | null> = []
         const newPageIndexMap: number[] = []
         const newPageSongIndexMap: number[] = []
+        const newPageIsBlankMap: boolean[] = []
+        const newSlidePaddingCounts: number[] = []
+
+        const slidePageCounts = slideEls.map((el) => el.querySelectorAll<HTMLElement>(".paper-page").length)
+        const rawTotalPages = slidePageCounts.reduce((sum, count) => sum + (count > 0 ? count : 1), 0)
+        const perView = Math.min(pagesPerView, Math.max(1, rawTotalPages))
 
         let hasAnyPaperPage = false
-        let hasMultiPageSong = false
         slideEls.forEach((slideEl, slideIndex) => {
             const slideItem = slides[slideIndex]
             const songId = slideItem?.type === "song" ? (slideItem.songItem.id ?? null) : null
             const originalIndex = slideItem?.originalIndex ?? slideIndex
 
-            const paperPages = Array.from(slideEl.querySelectorAll<HTMLElement>(".paper-page"))
-            if (paperPages.length > 0) {
-                hasAnyPaperPage = true
-                if (slideItem?.type === "song" && paperPages.length > 1) {
-                    hasMultiPageSong = true
-                }
-                paperPages.forEach((_, pageInSong) => {
-                    newPageSongMap.push(songId)
-                    newPageIndexMap.push(pageInSong)
-                    newPageSongIndexMap.push(originalIndex)
-                })
-            } else {
-                // Placeholder or section slide: counts as 1 slot in the carousel
+            const paperCount = slidePageCounts[slideIndex]
+            const effectiveCount = Math.max(1, paperCount)
+            if (paperCount > 0) hasAnyPaperPage = true
+
+            const paddingCount = perView > 1 ? (perView - (effectiveCount % perView)) % perView : 0
+            newSlidePaddingCounts.push(paddingCount)
+
+            for (let pageInSong = 0; pageInSong < effectiveCount + paddingCount; pageInSong++) {
                 newPageSongMap.push(songId)
-                newPageIndexMap.push(0)
+                newPageIndexMap.push(pageInSong)
                 newPageSongIndexMap.push(originalIndex)
+                newPageIsBlankMap.push(pageInSong >= effectiveCount)
             }
         })
-
-        const viewportWidth = window.innerWidth
-        const viewportHeight = window.innerHeight
-        const pageMarginY = viewportWidth <= 600 ? 6 : 10
-        const pageWidth = (viewportHeight - pageMarginY) * (210 / 297)
-        const previousTwoPageView = twoPageView
-        twoPageView = hasMultiPageSong && viewportWidth >= pageWidth * 2 + 12
 
         // Capture the active song and page before applying new pagination mappings
         const currentSongIndexInList = lastActiveOriginalIndex ?? pageSongIndexMap[currentPageIndex] ?? null
@@ -337,14 +394,20 @@
             pageSongMap.length !== newPageSongMap.length ||
             pageIndexMap.length !== newPageIndexMap.length ||
             pageSongIndexMap.length !== newPageSongIndexMap.length ||
+            pageIsBlankMap.length !== newPageIsBlankMap.length ||
+            slidePaddingCounts.length !== newSlidePaddingCounts.length ||
             newPageSongMap.some((v, idx) => v !== pageSongMap[idx]) ||
             newPageIndexMap.some((v, idx) => v !== pageIndexMap[idx]) ||
-            newPageSongIndexMap.some((v, idx) => v !== pageSongIndexMap[idx])
+            newPageSongIndexMap.some((v, idx) => v !== pageSongIndexMap[idx]) ||
+            newPageIsBlankMap.some((v, idx) => v !== pageIsBlankMap[idx]) ||
+            newSlidePaddingCounts.some((v, idx) => v !== slidePaddingCounts[idx])
 
         if (hasMappingChanged) {
             pageSongMap = newPageSongMap
             pageIndexMap = newPageIndexMap
             pageSongIndexMap = newPageSongIndexMap
+            pageIsBlankMap = newPageIsBlankMap
+            slidePaddingCounts = newSlidePaddingCounts
             totalPages = pageSongMap.length || slides.length || 1
         }
 
@@ -356,7 +419,7 @@
             if (currentSongIndexInList !== null) {
                 const matchingPages: number[] = []
                 for (let i = 0; i < pageSongIndexMap.length; i++) {
-                    if (pageSongIndexMap[i] === currentSongIndexInList) {
+                    if (pageSongIndexMap[i] === currentSongIndexInList && !pageIsBlankMap[i]) {
                         matchingPages.push(i)
                     }
                 }
@@ -369,7 +432,7 @@
             if (targetPage === -1 && currentSongId !== null) {
                 const matchingPages: number[] = []
                 for (let i = 0; i < pageSongMap.length; i++) {
-                    if (pageSongMap[i] === currentSongId) {
+                    if (pageSongMap[i] === currentSongId && !pageIsBlankMap[i]) {
                         matchingPages.push(i)
                     }
                 }
@@ -384,8 +447,6 @@
             }
 
             currentPageIndex = targetPage
-            setPositionByIndex(false)
-        } else if (previousTwoPageView !== twoPageView) {
             setPositionByIndex(false)
         }
     }
@@ -463,13 +524,13 @@
         isDragging = false
 
         const movedBy = currentTranslate - prevTranslate
-        const viewportWidth = window.innerWidth
-        const threshold = viewportWidth * 0.2
+        const slotWidth = window.innerWidth / effectivePagesPerView
+        const threshold = slotWidth * 0.2
 
-        if (movedBy < -threshold && currentPageIndex < totalPages - 1) {
-            currentPageIndex++
+        if (movedBy < -threshold && currentPageIndex < maxPageIndex) {
+            currentPageIndex = Math.min(maxPageIndex, currentPageIndex + effectivePagesPerView)
         } else if (movedBy > threshold && currentPageIndex > 0) {
-            currentPageIndex--
+            currentPageIndex = Math.max(0, currentPageIndex - effectivePagesPerView)
         }
 
         setPositionByIndex()
@@ -547,9 +608,10 @@
             clearTimeout(transitionTimer)
             transitionTimer = null
         }
-        const viewportWidth = window.innerWidth
-        const pageStep = twoPageView ? (window.innerHeight - (viewportWidth <= 600 ? 6 : 10)) * (210 / 297) + 12 : viewportWidth
-        currentTranslate = -currentPageIndex * pageStep
+        const snappedIndex = snapToPageGroup(currentPageIndex)
+        if (snappedIndex !== currentPageIndex) currentPageIndex = snappedIndex
+        const slotWidth = window.innerWidth / effectivePagesPerView
+        currentTranslate = -currentPageIndex * slotWidth
         prevTranslate = currentTranslate
 
         const duration = animate ? getTransitionDuration() : 0
@@ -606,7 +668,7 @@
         if (visibleSongTimeSig) metronomeState.beatsPerBar = visibleSongTimeSig
     }
 
-    let visiblePlaybackUrl = $derived(visibleSong?.playbackUrl || visibleSong?.spotify || visibleSong?.getMetadata("playback") || visibleSong?.getMetadata("spotify") || "")
+    let visiblePlaybackUrl = $derived(visibleSong?.playbackUrl || "")
     let visiblePlaybackInfo = $derived(parsePlaybackUrl(visiblePlaybackUrl))
     let isPlayingVisibleSong = $derived(playbackState.isOpen && !!visibleSong && (playbackState.songId === visibleSong.id || (!!visiblePlaybackUrl && playbackState.customPlaybackUrl === visiblePlaybackUrl)))
 
@@ -684,6 +746,7 @@
             resizeObserver.observe(sliderEl)
         }
 
+        cancelUpdatePageCount()
         updatePageCount()
         setPositionByIndex(false)
 
@@ -703,7 +766,7 @@
     })
 </script>
 
-<svelte:window onclick={windowClick} onkeydown={handleKeydown} ontouchstart={handleTouchStart} ontouchmove={handleTouchMove} ontouchend={() => (initialPinchDist = 0)} ontouchcancel={() => (initialPinchDist = 0)} />
+<svelte:window onclick={windowClick} onkeydown={handleKeydown} onresize={handleResize} ontouchstart={handleTouchStart} ontouchmove={handleTouchMove} ontouchend={() => (initialPinchDist = 0)} ontouchcancel={() => (initialPinchDist = 0)} />
 
 {#if actionsVisible}
     <header transition:slide={{ duration: 200, axis: "y" }}>
@@ -729,7 +792,7 @@
                     <md-menu id="fullscreen-song-list-menu" anchor="fullscreen-song-list-btn" open={songListMenuOpen} onclosed={() => (songListMenuOpen = false)} class="song-list-menu" quick>
                         {#each slides as item, idx}
                             {#if item.type === "song"}
-                                {@const song = storage.getSongById(item.songItem.id ?? null, storage.songs) || getExternalSong(item.songItem.id ?? null)}
+                                {@const song = resolveSong(item.songItem.id)}
                                 {@const isCurrent = currentSlideIndex === idx}
                                 <md-menu-item selected={isCurrent} class:selected={isCurrent} onclick={() => goToSong(item.originalIndex)}>
                                     <span class="material-symbols-outlined" slot="start" style="font-size: 20px; opacity: 0.7;">music_note</span>
@@ -849,8 +912,13 @@
 
     <footer transition:slide={{ duration: 200, axis: "y" }}>
         {#if totalPages > 30}
+            {@const lastVisible = Math.min(totalPages, currentPageIndex + effectivePagesPerView)}
             <div class="progress-number">
-                {currentPageIndex + 1}/{totalPages}
+                {#if lastVisible > currentPageIndex + 1}
+                    {currentPageIndex + 1}–{lastVisible}/{totalPages}
+                {:else}
+                    {currentPageIndex + 1}/{totalPages}
+                {/if}
             </div>
         {:else}
             {@const songGroups = (() => {
@@ -858,6 +926,7 @@
                 let currentGroup: { key: string | number; pages: number[]; isCurrentSong: boolean } | null = null
 
                 for (let i = 0; i < totalPages; i++) {
+                    if (pageIsBlankMap[i]) continue
                     const songId = pageSongMap[i]
                     const songOrigIdx = pageSongIndexMap[i]
                     const groupKey = songId ?? `idx_${songOrigIdx ?? i}`
@@ -875,7 +944,7 @@
                 }
 
                 for (const group of groups) {
-                    group.isCurrentSong = group.pages.includes(currentPageIndex)
+                    group.isCurrentSong = group.pages.some(isPageActive)
                 }
 
                 return groups
@@ -885,16 +954,18 @@
                     {#if group.pages.length > 1}
                         <div class="song-dot-group" class:active-song={group.isCurrentSong}>
                             {#each group.pages as pageIdx}
+                                {@const active = isPageActive(pageIdx)}
                                 <button
                                     type="button"
                                     class="dot"
-                                    class:active={pageIdx === currentPageIndex}
-                                    class:same-song={group.isCurrentSong && pageIdx !== currentPageIndex}
+                                    class:active
+                                    class:same-song={group.isCurrentSong && !active}
                                     aria-label={`Page ${pageIdx + 1}`}
                                     onclick={(e) => {
                                         e.stopPropagation()
-                                        if (pageIdx !== currentPageIndex) {
-                                            currentPageIndex = pageIdx
+                                        const target = snapToPageGroup(pageIdx)
+                                        if (target !== currentPageIndex) {
+                                            currentPageIndex = target
                                             setPositionByIndex(true)
                                         }
                                     }}
@@ -909,12 +980,13 @@
                             type="button"
                             class="dot"
                             class:section-dot={isSection}
-                            class:active={pageIdx === currentPageIndex}
+                            class:active={isPageActive(pageIdx)}
                             aria-label={isSection ? `Section ${pageIdx + 1}` : `Page ${pageIdx + 1}`}
                             onclick={(e) => {
                                 e.stopPropagation()
-                                if (pageIdx !== currentPageIndex) {
-                                    currentPageIndex = pageIdx
+                                const target = snapToPageGroup(pageIdx)
+                                if (target !== currentPageIndex) {
+                                    currentPageIndex = target
                                     setPositionByIndex(true)
                                 }
                             }}
@@ -931,7 +1003,7 @@
 {/if}
 
 <main>
-    <div class="slider-viewport" class:two-page-view={twoPageView}>
+    <div class="slider-viewport" style="--pages-per-view: {effectivePagesPerView};">
         <div
             class="slider"
             role="region"
@@ -943,12 +1015,13 @@
             onpointerup={pointerUp}
             onpointercancel={pointerUp}
             onlostpointercapture={pointerUp}
+            ondragstart={(e) => e.preventDefault()}
             style:touch-action="none"
         >
             {#each slides as slideItem, i}
                 {#if slideItem.type === "song"}
                     {@const songId = slideItem.songItem?.id ?? null}
-                    {@const song = storage.getSongById(songId, storage.songs) || getExternalSong(songId)}
+                    {@const song = resolveSong(songId)}
                     {@const targetKey = slideItem.songItem?.transposed || song?.lastTransposed}
                     {@const hasMedia = !!song?.images.length}
 
@@ -961,10 +1034,13 @@
                         <Paper padding={hasMedia ? 0 : 10} background={paperBg} headerText={song?.name ?? ""} {fontScale} {chordColor} onPaginate={() => scheduleUpdatePageCount(false)}>
                             <ChordPro {songId} {targetKey} numColumns={2} hideChords={fullscreenState.lyricsOnly} showMeta />
                         </Paper>
+                        {#each { length: slidePaddingCounts[i] ?? 0 } as _}
+                            <div class="blank-page-slot" aria-hidden="true"></div>
+                        {/each}
                     </div>
                 {:else if slideItem.type === "section"}
                     {@const customBg = storage.settings.paperOptions?.background || "white"}
-                    <div class="slide">
+                    <div class="slide section-slide" style="--slide-slots: {1 + (slidePaddingCounts[i] ?? 0)};">
                         <Paper padding={16} background={customBg} headerText="" onPaginate={() => scheduleUpdatePageCount(false)}>
                             <div class="fullscreen-section-container">
                                 <div class="fullscreen-section-badge">
@@ -986,19 +1062,15 @@
         </div>
 
         {#if visibleSong}
-            {@const drawingData = visibleSong.drawings?.[songPageIndex]}
+            {@const drawingData = getDrawing(visibleSong.drawings, drawingKey)}
             {#if isDrawing || !!drawingData}
-                {#key visibleSong.id + ":" + songPageIndex}
+                {#key `${visibleSong.id}:${drawingKey}`}
                     <Draw
                         editable={isDrawing}
                         initialData={drawingData || ""}
-                        onChange={(dataUrl) => {
-                            if (!visibleSong.drawings) visibleSong.drawings = []
-                            visibleSong.drawings[songPageIndex] = dataUrl
-                        }}
+                        onChange={setDrawing}
                         onFinish={(dataUrl) => {
-                            if (!visibleSong.drawings) visibleSong.drawings = []
-                            visibleSong.drawings[songPageIndex] = dataUrl
+                            setDrawing(dataUrl)
                             storage.updateSong(visibleSong)
                             isDrawing = false
                             setPositionByIndex(false)
@@ -1215,11 +1287,13 @@
         display: flex;
         height: 100%;
         will-change: transform;
+        user-select: none;
+        -webkit-user-select: none;
     }
 
-    .slider-viewport.two-page-view .slider {
-        padding-left: calc((100vw - (2 * var(--two-page-paper-width)) - 12px) / 2);
-        box-sizing: border-box;
+    .slider-viewport :global(img) {
+        -webkit-user-drag: none;
+        pointer-events: none;
     }
 
     .slide {
@@ -1233,6 +1307,10 @@
     }
 
     /* Horizontal pagination container */
+    .slider-viewport :global(.paper-viewer) {
+        width: auto !important;
+    }
+
     .slider-viewport :global(.pages-stack) {
         display: flex !important;
         flex-direction: row !important;
@@ -1259,17 +1337,16 @@
         max-height: calc(100vh - var(--margin-y)) !important;
         max-height: calc(100dvh - var(--margin-y)) !important;
 
-        /* Width adheres to A4 aspect ratio (210/297), constrained by screen width */
-        width: auto !important;
-        max-width: calc(100vw - var(--margin-x)) !important;
+        /* Width adheres to A4 aspect ratio (210/297), constrained by slot width */
+        --slot-w: calc(100vw / var(--pages-per-view, 1));
+        --paper-w: min(calc((100dvh - var(--margin-y)) * (210 / 297)), calc(var(--slot-w) - var(--margin-x)));
+        width: var(--paper-w) !important;
+        max-width: calc(var(--slot-w) - var(--margin-x)) !important;
         aspect-ratio: 210 / 297;
 
-        /* Calculate exact rendered paper width */
-        --paper-w: min(calc((100dvh - var(--margin-y)) * (210 / 297)), calc(100vw - var(--margin-x)));
-
-        /* Auto-calculate side margins so total slot footprint = 100vw */
-        margin-left: calc((100vw - var(--paper-w)) / 2) !important;
-        margin-right: calc((100vw - var(--paper-w)) / 2) !important;
+        /* Auto-calculate side margins so total slot footprint = --slot-w */
+        margin-left: calc((var(--slot-w) - var(--paper-w)) / 2) !important;
+        margin-right: calc((var(--slot-w) - var(--paper-w)) / 2) !important;
 
         flex-shrink: 0 !important;
         box-sizing: border-box !important;
@@ -1277,22 +1354,16 @@
         border-radius: 2px !important;
     }
 
-    .slider-viewport.two-page-view {
-        --two-page-paper-width: calc((100dvh - var(--two-page-margin-y)) * (210 / 297));
-        --two-page-margin-y: 10px;
+    .slide.section-slide {
+        width: calc(var(--slide-slots, 1) * (100vw / var(--pages-per-view, 1)));
+        justify-content: center;
     }
 
-    @media (max-width: 600px) {
-        .slider-viewport.two-page-view {
-            --two-page-margin-y: 6px;
-        }
-    }
-
-    .slider-viewport.two-page-view :global(.paper-page) {
-        width: var(--two-page-paper-width) !important;
-        max-width: none !important;
-        margin-left: 0 !important;
-        margin-right: 12px !important;
+    .blank-page-slot {
+        width: calc(100vw / var(--pages-per-view, 1));
+        height: 100%;
+        flex-shrink: 0;
+        box-sizing: border-box;
     }
 
     .actions {

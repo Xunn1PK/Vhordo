@@ -43,7 +43,7 @@ export default defineConfig({
     root: rootDir,
     publicDir: path.resolve(rootDir, "public"),
     build: {
-        target: ["es2020", "safari15"],
+        target: ["es2018", "safari13"],
         outDir: path.resolve(rootDir, "dist"),
         emptyOutDir: true,
         rollupOptions: {
@@ -108,7 +108,7 @@ export default defineConfig({
         }),
         VitePWA({
             registerType: "prompt",
-            includeAssets: ["icons/icon.svg", "icons/maskable-icon.svg"],
+            includeAssets: ["icons/icon.png", "icons/logo.png", "icons/maskable-icon.svg"],
             manifest: {
                 name: "Vhordo: Chord Sheet Manager",
                 short_name: "Vhordo",
@@ -121,9 +121,9 @@ export default defineConfig({
                 scope: "/Vhordo/",
                 icons: [
                     {
-                        src: "icons/icon.svg",
-                        sizes: "192x192 512x512",
-                        type: "image/svg+xml",
+                        src: "icons/icon.png",
+                        sizes: "512x512",
+                        type: "image/png",
                         purpose: "any"
                     },
                     {

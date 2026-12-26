@@ -15,10 +15,11 @@
     import ProgressDialog from "../popups/ProgressDialog.svelte"
 
     let song = $derived(storage.getSongById(menuState.contentId, storage.songs))
-    let playbackUrlValue = $derived(song?.playbackUrl || song?.spotify || song?.getMetadata("playback") || song?.getMetadata("spotify") || "")
+    let playbackUrlValue = $derived(song?.playbackUrl || "")
     let playbackInfo = $derived(parsePlaybackUrl(playbackUrlValue))
     let hasMedia = $derived(Boolean(song?.images && song.images.length > 0))
     let hasContent = $derived(Boolean(song?.content && song.content.trim().length > 0))
+    let metadataCount = $derived(METADATA_CONFIGS.filter((cfg) => Boolean(song?.getMetadata(cfg.key).trim())).length)
 
     let showMetadata = $state(false)
     let currentSongName = ""
@@ -30,6 +31,34 @@
     let urlInput = $state("")
     let isPulling = $state(false)
     let pullError = $state("")
+
+    async function handlePasteUrlClipboard() {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+            try {
+                const text = await navigator.clipboard.readText()
+                if (text && text.trim()) {
+                    urlInput = text.trim()
+                }
+            } catch {
+                // Ignore clipboard read error, user can paste manually
+            }
+        }
+    }
+
+    async function handlePastePlaybackClipboard() {
+        if (!song || typeof navigator === "undefined" || !navigator.clipboard?.readText) return
+        try {
+            const text = await navigator.clipboard.readText()
+            if (text && text.trim()) {
+                const cleaned = cleanPlaybackUrl(text.trim())
+                song.playbackUrl = cleaned
+                storage.updateSong(song)
+                storage.persist()
+            }
+        } catch {
+            // Ignore clipboard read error, user can paste manually
+        }
+    }
 
     // PDF Conversion Progress State
     let isConvertingPdf = $state(false)
@@ -135,8 +164,6 @@
             input.value = cleaned
         }
         song.playbackUrl = cleaned
-        song.spotify = cleaned
-        song.setMetadata("playback", cleaned)
         storage.updateSong(song)
         storage.persist()
     }
@@ -149,8 +176,15 @@
 
         try {
             const result = await pullAndConvertUrl(targetUrl)
-            contentEditorRef?.pushContent(result.content)
-            song.content = result.content
+            if (result.imageUrls?.length) {
+                for (const imgUrl of result.imageUrls) {
+                    await song.addImage(imgUrl)
+                }
+            }
+            if (result.content) {
+                contentEditorRef?.pushContent(result.content)
+                song.content = result.content
+            }
             song.url = targetUrl
 
             if (result.title && (!song.name || song.name === "Untitled")) {
@@ -242,18 +276,25 @@
                 <!-- Title -->
                 <md-outlined-text-field id="song-name-input" label={t("song_edit", "title")} placeholder={t("song_edit", "title_placeholder")} value={song.name} oninput={(e: Event) => updateValue(e, "name")} style="flex: 1;">
                 </md-outlined-text-field>
-                <md-icon-button
-                    type="button"
-                    onclick={() => (showMetadata = !showMetadata)}
-                    title={showMetadata ? t("song_edit", "collapse_metadata") : t("song_edit", "expand_metadata")}
-                    aria-label={showMetadata ? t("song_edit", "collapse_metadata") : t("song_edit", "expand_metadata")}
-                >
-                    <md-icon>{showMetadata ? "keyboard_arrow_down" : "chevron_right"}</md-icon>
-                </md-icon-button>
+
+                <div class="metadata-toggle">
+                    <md-icon-button
+                        type="button"
+                        onclick={() => (showMetadata = !showMetadata)}
+                        title={showMetadata ? t("song_edit", "collapse_metadata") : t("song_edit", "expand_metadata")}
+                        aria-label={showMetadata ? t("song_edit", "collapse_metadata") : t("song_edit", "expand_metadata")}
+                    >
+                        <md-icon>{showMetadata ? "keyboard_arrow_down" : "chevron_right"}</md-icon>
+                    </md-icon-button>
+
+                    {#if metadataCount > 0}
+                        <span class="metadata-count-badge">{metadataCount}</span>
+                    {/if}
+                </div>
             </div>
 
             {#if showMetadata}
-                <!-- Dynamic Metadata Inputs Grid (includes Artist, Key, Tempo, Time, Album, Year, Composer, Copyright, Capo) -->
+                <!-- Dynamic Metadata Inputs Grid (includes Artist, Key, Tempo, Time, Album, Year, Composer, Copyright, Capo, Notes) -->
                 <div class="metadata-grid">
                     {#each METADATA_CONFIGS as cfg}
                         <md-outlined-text-field id={"song-meta-" + cfg.key} label={cfg.label} placeholder={cfg.placeholder} value={song.getMetadata(cfg.key)} oninput={(e: Event) => updateMetadataValue(e, cfg.key)} style="flex: 1; min-width: 140px;">
@@ -283,6 +324,11 @@
                                 <md-icon>play_circle</md-icon>
                             {/if}
                         </span>
+                        {#if !playbackUrlValue.trim()}
+                            <md-icon-button slot="trailing-icon" type="button" onclick={handlePastePlaybackClipboard} title="Paste" aria-label="Paste">
+                                <md-icon>content_paste</md-icon>
+                            </md-icon-button>
+                        {/if}
                     </md-outlined-text-field>
 
                     {#if playbackUrlValue.trim()}
@@ -319,6 +365,11 @@
                         style="flex: 1;"
                     >
                         <md-icon slot="leading-icon">link</md-icon>
+                        {#if !urlInput}
+                            <md-icon-button slot="trailing-icon" type="button" onclick={handlePasteUrlClipboard} title="Paste" aria-label="Paste">
+                                <md-icon>content_paste</md-icon>
+                            </md-icon-button>
+                        {/if}
                     </md-outlined-text-field>
 
                     <md-filled-button type="button" onclick={pullWebpageContent} disabled={isPulling || !urlInput.trim()}>
@@ -437,6 +488,26 @@
         flex-wrap: wrap;
         gap: 10px;
         margin-top: 10px;
+    }
+
+    .metadata-toggle {
+        position: relative;
+    }
+
+    .metadata-count-badge {
+        position: absolute;
+        top: -5px;
+        right: -5px;
+        display: grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: var(--md-sys-color-primary, #6750a4);
+        color: var(--md-sys-color-on-primary, #ffffff);
+        font-size: 0.7rem;
+        font-weight: 600;
+        pointer-events: none;
     }
 
     .playback-section {

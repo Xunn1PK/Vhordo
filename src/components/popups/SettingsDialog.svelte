@@ -5,10 +5,9 @@
     import { getLocale, SUPPORTED_LANGUAGES, t, type SupportedLocale } from "$lib/state/i18n.svelte"
     import { fullscreenState, menuState, popupState, setActivePopup, setFullscreenLyricsOnly } from "$lib/state/menu.svelte"
     import { getTheme, SUPPORTED_THEMES, type SupportedTheme } from "$lib/state/theme.svelte"
+    import { showToast } from "$lib/state/toast.svelte"
     import storage from "$lib/storage/StorageManager.svelte"
     import { integrationState } from "$lib/integrations/integrationState.svelte"
-    import { getGitHubDatabaseConfig, uploadGitHubDatabase } from "$lib/integrations/githubDatabase"
-    import { showToast } from "$lib/state/toast.svelte"
     import "@material/web/iconbutton/filled-tonal-icon-button.js"
     import "@material/web/select/outlined-select.js"
     import "@material/web/select/select-option.js"
@@ -35,12 +34,10 @@
     ]
 
     export const DEFAULT_CHORD_COLOR = "#5498be"
-    const MIN_FONT_SIZE = 50
-    const MAX_FONT_SIZE = 150
 
     let currentBg = $state(storage.settings.paperOptions?.background || "#ffffff")
     let currentChordColor = $state(storage.settings.paperOptions?.chordColor || DEFAULT_CHORD_COLOR)
-    let currentFontSize = $state(Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, storage.settings.paperOptions?.fontSize ?? 100)))
+    let currentFontSize = $state(storage.settings.paperOptions?.fontSize ?? 100)
     let currentPageAnimation = $state<PageSwitchAnimation>(storage.settings.paperOptions?.pageAnimation || "fast")
     let chordColorInputRef = $state<HTMLInputElement | null>(null)
 
@@ -73,7 +70,7 @@
                 background: color
             }
         })
-        storage.persistSettings()
+        storage.persist()
     }
 
     function selectChordColor(color: string) {
@@ -86,7 +83,7 @@
             }
         })
         storage.settings.apply()
-        storage.persistSettings()
+        storage.persist()
     }
 
     function handleCustomChordColorInput(e: Event) {
@@ -122,20 +119,20 @@
     }
 
     function stepFontSize(delta: number) {
-        const next = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, currentFontSize + delta))
+        const next = Math.max(70, Math.min(150, currentFontSize + delta))
         setFontSize(next)
     }
 
     function setFontSize(val: number) {
-        currentFontSize = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, val))
+        currentFontSize = val
         storage.settings = new Settings({
             ...storage.settings,
             paperOptions: {
                 ...storage.settings.paperOptions,
-                fontSize: currentFontSize
+                fontSize: val
             }
         })
-        storage.persistSettings()
+        storage.persist()
     }
 
     function selectPageAnimation(animation: PageSwitchAnimation) {
@@ -147,7 +144,7 @@
                 pageAnimation: animation
             }
         })
-        storage.persistSettings()
+        storage.persist()
     }
 
     function resetPaperDefaults() {
@@ -165,13 +162,13 @@
     function selectLanguage(locale: SupportedLocale) {
         storage.settings = new Settings({ ...storage.settings, locale })
         storage.settings.apply()
-        storage.persistSettings()
+        storage.persist()
     }
 
     function selectTheme(theme: SupportedTheme) {
         storage.settings = new Settings({ ...storage.settings, theme })
         storage.settings.apply()
-        storage.persistSettings()
+        storage.persist()
     }
 
     function exportBackup() {
@@ -186,7 +183,7 @@
         const url = URL.createObjectURL(blob)
         const a = document.createElement("a")
         a.href = url
-        a.download = `vhordo-backup-${new Date().toISOString().slice(0, 10)}.json`
+        a.download = `chordo-backup-${new Date().toISOString().slice(0, 10)}.json`
         a.click()
         URL.revokeObjectURL(url)
     }
@@ -218,13 +215,14 @@
                 return
             }
 
+            closeDialog()
             openConfirm({
                 title: t("settings", "import_confirm_title"),
                 message: `This will import ${parsed.songs?.length || 0} songs, ${parsed.lists?.length || 0} lists, and ${parsed.folders?.length || 0} folders.`,
                 confirmLabel: t("settings", "import_confirm_btn"),
                 onConfirm: () => {
                     storage.importData(parsed)
-                    importStatus = t("settings", "import_success")
+                    showToast(t("settings", "import_success"), "success")
                     if (target) target.value = ""
                 }
             })
@@ -245,28 +243,6 @@
                 closeDialog()
             }
         })
-    }
-
-    async function uploadDatabaseToGitHub() {
-        const config = getGitHubDatabaseConfig()
-        if (!config) {
-            setActivePopup("github_database")
-            return
-        }
-        if (config.mode === "raw") return
-
-        try {
-            await uploadGitHubDatabase(config, {
-                folders: storage.folders,
-                lists: storage.lists,
-                songs: storage.songs
-            })
-            storage.clearGitHubLocalChanges()
-            showToast(t("settings", "github_upload_success"), "success")
-        } catch (error) {
-            console.error("Failed to upload database to GitHub:", error)
-            showToast(t("settings", "github_upload_error"), "error")
-        }
     }
 </script>
 
@@ -357,16 +333,16 @@
                 </div>
 
                 <div class="font-size-row">
-                    <md-filled-tonal-icon-button onclick={() => stepFontSize(-5)} disabled={currentFontSize <= MIN_FONT_SIZE} aria-label="Decrease text size">
+                    <md-filled-tonal-icon-button onclick={() => stepFontSize(-5)} disabled={currentFontSize <= 70} aria-label="Decrease text size">
                         <span class="material-symbols-outlined">remove</span>
                     </md-filled-tonal-icon-button>
 
                     <div class="font-size-slider-wrapper">
-                        <md-slider min={MIN_FONT_SIZE} max={MAX_FONT_SIZE} value={currentFontSize} step="5" labeled oninput={handleFontSizeInput} class="font-slider"></md-slider>
+                        <md-slider min="70" max="150" value={currentFontSize} step="5" labeled oninput={handleFontSizeInput} class="font-slider"></md-slider>
                         <span class="font-size-label">{currentFontSize}%</span>
                     </div>
 
-                    <md-filled-tonal-icon-button onclick={() => stepFontSize(5)} disabled={currentFontSize >= MAX_FONT_SIZE} aria-label="Increase text size">
+                    <md-filled-tonal-icon-button onclick={() => stepFontSize(5)} disabled={currentFontSize >= 150} aria-label="Increase text size">
                         <span class="material-symbols-outlined">add</span>
                     </md-filled-tonal-icon-button>
                 </div>
@@ -494,18 +470,6 @@
                             {/if}
                         </div>
                     {/each}
-                    <div class="integration-item">
-                        <span>GitHub</span>
-                        <div class="github-actions">
-                            <md-outlined-button disabled={getGitHubDatabaseConfig()?.mode !== "repository"} onclick={uploadDatabaseToGitHub}>
-                                <span class="material-symbols-outlined" slot="icon">cloud_upload</span>
-                                {t("settings", "github_upload")}
-                            </md-outlined-button>
-                            <md-filled-button onclick={() => setActivePopup("github_database")}>
-                                {getGitHubDatabaseConfig() ? t("settings", "github_configure") : t("settings", "connect")}
-                            </md-filled-button>
-                        </div>
-                    </div>
                 </div>
             </div>
 
@@ -562,6 +526,7 @@
         color: var(--md-sys-color-on-surface, #1d1b20);
         width: 100%;
         min-width: 0;
+        box-sizing: border-box;
     }
 
     .integrations-list {
@@ -575,25 +540,12 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        min-width: 0;
         padding: 6px 14px;
         border-radius: 12px;
         border: 1px solid var(--md-sys-color-outline-variant, rgba(0, 0, 0, 0.12));
         background: var(--md-sys-color-surface-container-low, rgba(0, 0, 0, 0.02));
         font-weight: 500;
         font-size: 0.95rem;
-    }
-
-    .integration-item > span {
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-
-    .github-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        background: var(--md-sys-color-surface-container-low, rgba(0, 0, 0, 0.02));
     }
 
     .settings-section {
@@ -789,29 +741,5 @@
         font-weight: 500;
         font-size: 0.95rem;
         color: var(--md-sys-color-on-surface, #1d1b20);
-    }
-
-    @media (max-width: 480px) {
-        .integration-item {
-            align-items: stretch;
-            flex-direction: column;
-            gap: 8px;
-            padding: 10px 12px;
-        }
-
-        .github-actions {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr);
-            width: 100%;
-        }
-
-        .github-actions :global(md-outlined-button),
-        .github-actions :global(md-filled-button),
-        .integration-item > :global(md-outlined-button),
-        .integration-item > :global(md-filled-button) {
-            width: 100%;
-            min-width: 0;
-            justify-content: center;
-        }
     }
 </style>

@@ -2,7 +2,8 @@
     import { handleOAuthCallback } from "$lib/integrations/oauthCallback"
     import { extractSharePayloadFromUrl, resolveSharePayload } from "$lib/share/share"
     import { setSharePayload } from "$lib/share/share.svelte"
-    import { menuState, setActivePage, setActivePopup } from "$lib/state/menu.svelte"
+    import { menuState, setActivePage } from "$lib/state/menu.svelte"
+    import { getTheme, SUPPORTED_THEMES } from "$lib/state/theme.svelte"
     import { initDocumentTitle } from "$lib/state/title.svelte"
     import { showToast } from "$lib/state/toast.svelte"
     import storage from "$lib/storage/StorageManager.svelte"
@@ -32,6 +33,26 @@
 
     initDocumentTitle()
 
+    $effect(() => {
+        const meta = document.querySelector('meta[name="theme-color"]')
+        if (!meta) return
+        const color = menuState.activePage === "landing" ? "#140d09" : SUPPORTED_THEMES.find((t) => t.id === getTheme())?.background
+        if (color) meta.setAttribute("content", color)
+    })
+
+    $effect(() => {
+        const viewport = document.querySelector('meta[name="viewport"]')
+        if (!viewport) return
+        const base = "width=device-width, initial-scale=1.0"
+        const suffix = "viewport-fit=cover, interactive-widget=resizes-content"
+        viewport.setAttribute(
+            "content",
+            menuState.activePage === "landing"
+                ? `${base}, ${suffix}`
+                : `${base}, maximum-scale=1.0, user-scalable=no, ${suffix}`
+        )
+    })
+
     async function handleIncomingShare() {
         if (typeof window === "undefined") return
         const rawPayload = extractSharePayloadFromUrl()
@@ -47,21 +68,13 @@
         }
     }
 
-    let hasInitializedLanding = false
+    let hasInitializedLanding = $state(false)
     $effect(() => {
         if (!hasInitializedLanding && storage.isLoaded()) {
-            hasInitializedLanding = true
             if (!storage.hasContent() && menuState.activePage === "home" && !extractSharePayloadFromUrl()) {
                 setActivePage("landing", null, null, "replace")
             }
-        }
-    })
-
-    let hasPromptedGitHubChanges = false
-    $effect(() => {
-        if (!hasPromptedGitHubChanges && storage.isLoaded() && storage.hasPendingGitHubChanges()) {
-            hasPromptedGitHubChanges = true
-            setActivePopup("github_changes")
+            setTimeout(() => (hasInitializedLanding = true), 10)
         }
     })
 
@@ -82,9 +95,11 @@
 
 <!-- Material 3 Style -->
 <div class="app-layout">
-    <Header />
+    {#if hasInitializedLanding || menuState.activePage !== "home"}
+        <Header />
 
-    <Page />
+        <Page />
+    {/if}
 
     <PlaybackBar />
 
